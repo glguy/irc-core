@@ -80,8 +80,13 @@ data IrcMsg
   | Tagmsg !Source !Identifier -- ^ source target
   deriving Show
 
-data Source = Source { srcUser :: {-# UNPACK #-}!UserInfo, srcAcct :: !Text, srcOper :: !Text, srcIdentified :: !Bool }
-  deriving Show
+data Source = Source
+  { srcUser :: {-# UNPACK #-}!UserInfo
+  , srcAcct :: !Text
+  , srcOper :: !Text
+  , srcIdentified :: !Bool
+  , srcBot :: !Bool
+  } deriving Show
 
 data CapMore = CapMore | CapDone
   deriving (Show, Read, Eq, Ord)
@@ -113,7 +118,7 @@ msgSource :: RawIrcMsg -> Maybe Source
 msgSource msg =
   case view msgPrefix msg of
     Nothing -> Nothing
-    Just p -> Just Source{ srcUser = p, srcAcct = acct, srcIdentified = identified, srcOper = oper }
+    Just p -> Just Source{ srcUser = p, srcAcct = acct, srcIdentified = identified, srcOper = oper, srcBot = bot }
       where
         acct = 
           case [a | TagEntry "account" a <- view msgTags msg ] of
@@ -124,12 +129,13 @@ msgSource msg =
           case [a | TagEntry "solanum.chat/oper" a <- view msgTags msg ] of
             []  -> ""
             a:_ -> a
+        bot = not (null [() | TagEntry "bot" _ <- view msgTags msg])
 
 -- | Wrap a 'UserInfo' in a 'Source' with all other fields of the 'Source'
 -- set to defualts.
 srcFromUserInfo :: UserInfo -> Source
 srcFromUserInfo ui =
-  Source { srcUser = ui, srcAcct = "", srcIdentified = False, srcOper = ""}
+  Source { srcUser = ui, srcAcct = "", srcIdentified = False, srcOper = "", srcBot = False }
 
 -- | Interpret a low-level 'RawIrcMsg' as a high-level 'IrcMsg'.
 -- Messages that can't be understood are wrapped in 'UnknownMsg'.
@@ -333,8 +339,8 @@ msgActor msg =
     Tagmsg x _    -> Just x
 
 renderSource :: Source -> Text
-renderSource (Source u "" _ _) = renderUserInfo u
-renderSource (Source u a _ _) = renderUserInfo u <> "(" <> a <> ")"
+renderSource (Source u "" _ _ _) = renderUserInfo u
+renderSource (Source u a _ _ _) = renderUserInfo u <> "(" <> a <> ")"
 
 -- | Text representation of an IRC message to be used for matching with
 -- regular expressions.

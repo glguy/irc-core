@@ -21,7 +21,7 @@ import Client.Hook (MessageHook(MessageHook), MessageResult(..))
 import Data.Attoparsec.Text as P
 import Data.Text as Text (Text, null, words)
 import Irc.Identifier (Identifier, mkId)
-import Irc.Message (IrcMsg(Topic, Privmsg, Join, Quit, Part, Nick, Mode, Kick), Source(Source, srcUser))
+import Irc.Message (IrcMsg(Topic, Privmsg, Join, Quit, Part, Nick, Mode, Kick), Source(Source, srcUser), srcFromUserInfo)
 import Irc.RawIrcMsg (prefixParser, simpleTokenParser)
 import Irc.UserInfo (UserInfo(userNick))
 
@@ -52,7 +52,7 @@ remap _ _ = PassMessage
 prefixedParser :: Identifier -> Parser IrcMsg
 prefixedParser chan = do
     pfx <- prefixParser
-    let src = Source pfx "" "" False
+    let src = srcFromUserInfo pfx
     choice
       [ Join src chan "" "" <$ skipToken "joined"
       , Quit src . filterEmpty <$ skipToken "quit:" <*> P.takeText

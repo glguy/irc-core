@@ -21,7 +21,7 @@ import Data.List (uncons)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Irc.Identifier (mkId, Identifier)
-import Irc.Message (IrcMsg(Mode, Privmsg, Ctcp, Join, Part, Quit, Nick, Kick), Source(Source))
+import Irc.Message (IrcMsg(Mode, Privmsg, Ctcp, Join, Part, Quit, Nick, Kick), Source(Source), srcFromUserInfo)
 import Irc.UserInfo (UserInfo(..))
 import StrQuote (str)
 import Text.Regex.TDFA (match, defaultCompOpt, defaultExecOpt, Regex)
@@ -35,7 +35,7 @@ droneblRelayHook args = Just (MessageHook "droneblrelay" False (remap (map mkId 
 -- | Remap messages from #dronebl that match one of the
 -- rewrite rules.
 remap :: [Identifier] -> IrcMsg -> MessageResult
-remap nicks (Privmsg (Source (UserInfo nick _ _) _ _ _) chan@"#dronebl" msg)
+remap nicks (Privmsg (Source (UserInfo nick _ _) _ _ _ _) chan@"#dronebl" msg)
   | nick `elem` nicks
   , Just sub <- rules chan msg = RemapMessage sub
 remap _ _ = PassMessage
@@ -121,7 +121,7 @@ joinMsg ::
   IrcMsg
 joinMsg chan srv nick user host =
   Join
-    (Source (UserInfo (mkId (nick <> "@" <> srv)) user host) "" "" False)
+    (srcFromUserInfo $ UserInfo (mkId (nick <> "@" <> srv)) user host)
     chan
     "" -- account
     "" -- gecos
@@ -189,7 +189,7 @@ modeMsg chan srv nick modes =
 userInfo ::
   Text {- ^ nickname -} ->
   Source
-userInfo nick = Source (UserInfo (mkId nick) "" "") "" "" False
+userInfo nick = srcFromUserInfo $ UserInfo (mkId nick) "" ""
 
 ------------------------------------------------------------------------
 
