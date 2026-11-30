@@ -204,6 +204,18 @@ nickPad mode img =
     iw = imageWidth img
     mkpad n = string defAttr (replicate n ' ')
 
+-- | Selects a value based on whether a provided 'Source' corresponds to
+-- an automated source (e.g. bot or server).
+ifBot :: a -> a -> Source -> a
+ifBot bot normal src
+  | srcBot src = bot
+  | Text.null $ userHost $ srcUser src = bot
+  | otherwise  = normal
+
+-- | Separator between the client-controlled and user-controlled parts of a line.
+-- Usually a colon, but a '>' for messages from bots and servers.
+msgSep :: Source -> Image'
+msgSep = ifBot ">" ":"
 
 -- | Render the sender of a message in normal mode.
 -- This is typically something like @\@nickname:@
@@ -263,14 +275,16 @@ ircLinePrefix !rp body =
 
     Notice src _ _ ->
       who src <>
-      string (withForeColor defAttr red) ":"
+      string (withForeColor defAttr red) ">"
 
-    Privmsg src _ _ -> who src <> ":"
+    Privmsg src _ _ -> who src <> msgSep src
+
     Wallops src _   ->
-      string (withForeColor defAttr red) "WALL " <> who src <> ":"
+      string (withForeColor defAttr red) "WALL " <> who src <> msgSep src
 
     Ctcp src _dst "ACTION" _txt ->
-      string (withForeColor defAttr blue) "* " <> who src
+      string (withForeColor defAttr blue) (ifBot "*> " "* " src) <>
+      who src
     Ctcp {} -> mempty
 
     CtcpNotice src _dst _cmd _txt ->
@@ -320,20 +334,21 @@ ircLineImage !rp body =
     Tagmsg      {} -> mempty
 
     Error                   txt -> parseIrcText pal txt
-    Topic _ _ txt ->
-      "changed the topic: " <>
+    Topic src _ txt ->
+      "changed the topic" <>
+      msgSep src <> " " <>
       parseIrcTextWithNicks pal hilites False txt
 
-    Kick _who _channel kickee reason ->
+    Kick src _channel kickee reason ->
       "kicked " <>
       coloredIdentifier pal NormalIdentifier hilites kickee <>
-      ": " <>
+      msgSep src <> " " <>
       parseIrcTextWithNicks pal hilites False reason
 
-    Kill _who killee reason ->
+    Kill src killee reason ->
       "killed " <>
       coloredIdentifier pal NormalIdentifier hilites killee <>
-      ": " <>
+      msgSep src <> " " <>
       parseIrcTextWithNicks pal hilites False reason
 
     Notice     _ _          txt -> parseIrcTextWithNicks pal hilites False txt
@@ -351,8 +366,9 @@ ircLineImage !rp body =
       separatedParams pal (view msgParams irc)
     Cap cmd           -> ctxt (capCmdText cmd)
 
-    Mode _ chan (modes:params) ->
-      "set mode: " <>
+    Mode src chan (modes:params) ->
+      "set mode" <>
+      msgSep src <> " " <>
       modesImage (view palModes pal) (modesPaletteFor chan rp) (Text.unpack modes) <>
       " " <>
       ircWords pal params
@@ -438,26 +454,27 @@ fullIrcLineImage !rp body =
                           parseIrcText pal reason <>
                           string quietAttr ")") mbreason
 
-    Kick kicker _channel kickee reason ->
+    Kick src _channel kickee reason ->
       string (view palPart pal) "kick " <>
-      who kicker <>
+      who src <>
       " kicked " <>
       coloredIdentifier pal NormalIdentifier hilites kickee <>
-      ": " <>
+      msgSep src <> " " <>
       parseIrcText pal reason
 
-    Kill killer killee reason ->
+    Kill src killee reason ->
       string (view palPart pal) "kill " <>
-      who killer <>
+      who src <>
       " killed " <>
       coloredIdentifier pal NormalIdentifier hilites killee <>
-      ": " <>
+      msgSep src <> " " <>
       parseIrcText pal reason
 
     Topic src _dst txt ->
       string quietAttr "tpic " <>
       who src <>
-      " changed the topic: " <>
+      " changed the topic" <>
+      msgSep src <> " " <>
       parseIrcText pal txt
 
     Invite src tgt chan ->
@@ -471,28 +488,30 @@ fullIrcLineImage !rp body =
     Notice src _dst txt ->
       string quietAttr "note " <>
       who src <>
-      string (withForeColor defAttr red) ": " <>
+      string (withForeColor defAttr red) "> " <>
       parseIrcTextWithNicks pal hilites False txt
 
     Privmsg src _dst txt ->
       string quietAttr "chat " <>
-      who src <> ": " <>
+      who src <>
+      msgSep src <> " " <>
       parseIrcTextWithNicks pal hilites False txt
 
     Wallops src txt ->
       string quietAttr "wall " <>
-      who src <> ": " <>
+      who src <>
+      msgSep src <> " " <>
       parseIrcTextWithNicks pal hilites False txt
 
     Ctcp src _dst "ACTION" txt ->
       string quietAttr "actp " <>
-      string (withForeColor defAttr blue) "* " <>
+      string (withForeColor defAttr blue) (ifBot "*> " "* " src) <>
       who src <> " " <>
       parseIrcTextWithNicks pal hilites False txt
 
     Ctcp src _dst cmd txt ->
       string quietAttr "ctcp " <>
-      string (withForeColor defAttr blue) "! " <>
+      string (withForeColor defAttr blue) (ifBot "!> " "! " src) <>
       who src <> " " <>
       parseIrcText pal cmd <>
       if Text.null txt then mempty else separatorImage <> parseIrcText pal txt
@@ -529,9 +548,10 @@ fullIrcLineImage !rp body =
       ": " <>
       ctxt (capCmdText cmd)
 
-    Mode nick chan (modes:params) ->
+    Mode src chan (modes:params) ->
       string (view palModes pal) "mode " <>
-      who nick <> " set mode: " <>
+      who src <> " set mode" <>
+      msgSep src <> " " <>
       modesImage (view palModes pal) (modesPaletteFor chan rp) (Text.unpack modes) <>
       " " <>
       ircWords pal params
@@ -546,17 +566,20 @@ fullIrcLineImage !rp body =
 
     Account src acct ->
       string (view palUsrChg pal) "acct " <>
-      who src <> ": " <>
+      who src <>
+      msgSep src <> " " <>
       if Text.null acct then "*" else ctxt acct
 
-    Chghost user newuser newhost ->
+    Chghost src newuser newhost ->
       string (view palUsrChg pal) "chng " <>
-      who user <> ": " <>
+      who src <>
+      msgSep src <> " " <>
       ctxt newuser <> " " <> ctxt newhost
 
-    Away user (Just txt) ->
+    Away src (Just txt) ->
       string (view palAway pal) "away " <>
-      who user <> ": " <>
+      who src <>
+      msgSep src <> " " <>
       parseIrcTextWithNicks pal hilites False txt
 
     Away user Nothing ->

@@ -122,7 +122,7 @@ import Foreign.Ptr (Ptr, FunPtr, nullPtr)
 import Foreign.StablePtr (castPtrToStablePtr, deRefStablePtr)
 import Foreign.Storable (Storable(peek))
 import Irc.Identifier (idText, mkId)
-import Irc.Message (IrcMsg(Privmsg), Source(Source))
+import Irc.Message (IrcMsg(Privmsg), srcFromUserInfo)
 import Irc.RawIrcMsg (RawIrcMsg(..), TagEntry(TagEntry))
 import Irc.UserInfo (UserInfo(UserInfo), parseUserInfo)
 import LensUtils (overStrict)
@@ -248,7 +248,7 @@ glirc_inject_chat stab netPtr netLen srcPtr srcLen tgtPtr tgtLen msgPtr msgLen =
      now  <- getZonedTime
 
      let msg = ClientMessage
-                 { _msgBody    = IrcBody (Privmsg (Source (parseUserInfo src) "" "" False) tgt txt)
+                 { _msgBody    = IrcBody (Privmsg (srcFromUserInfo $ parseUserInfo src) tgt txt)
                  , _msgTime    = now
                  , _msgNetwork = net
                  }
