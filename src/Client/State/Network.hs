@@ -23,6 +23,7 @@ module Client.State.Network
   , AuthenticateState(..)
   , ConnectRestriction(..)
   , newNetworkState
+  , csSource
 
   -- * Lenses
   , csNick
@@ -36,6 +37,7 @@ module Client.State.Network
   , csModes
   , csSnomask
   , csStatusMsg
+  , csBotMode
   , csSettings
   , csUserInfo
   , csAccount
@@ -139,6 +141,7 @@ data NetworkState = NetworkState
   , _csModes        :: ![Char] -- ^ modes for the connected user
   , _csSnomask      :: ![Char] -- ^ server notice modes for the connected user
   , _csStatusMsg    :: ![Char] -- ^ modes that prefix statusmsg channel names
+  , _csBotMode      :: !(Maybe Char) -- ^ the bot WHO flag and umode
   , _csSettings     :: !ServerSettings -- ^ settings used for this connection
   , _csUserInfo     :: !UserInfo -- ^ usermask used by the server for this connection
   , _csAccount      :: !Text -- ^ account name for this connection or ""
@@ -233,6 +236,13 @@ defaultChannelTypes = "#&"
 csNick :: Lens' NetworkState Identifier
 csNick = csUserInfo . uiNick
 
+-- | Guesses this client's 'Source' as it would be observed by other clients on the network.
+csSource :: NetworkState -> Source
+csSource cs = Source (view csUserInfo cs) (view csAccount cs) "" True bot
+  where
+    bot = maybe False hasBotMode (view csBotMode cs)
+    hasBotMode botMode = elem botMode (_csModes cs)
+
 -- | Transmit a 'RawIrcMsg' with high priority. This is done without
 -- the message splitting that 'sendMsg' usually does.
 sendMsgNext :: NetworkState -> RawIrcMsg -> IO ()
@@ -320,6 +330,7 @@ newNetworkState network settings sock ping seed = NetworkState
   , _csModes        = ""
   , _csSnomask      = ""
   , _csStatusMsg    = ""
+  , _csBotMode      = Nothing
   , _csSettings     = settings
   , _csModeCount    = 3
   , _csUsers        = HashMap.empty
@@ -1087,6 +1098,7 @@ isupport params conn = foldl' (flip isupport1) conn
     isupport1 ("STATUSMSG",prefix) = set csStatusMsg (Text.unpack prefix)
     isupport1 ("MODES",nstr) | Right (n,"") <- Text.decimal nstr =
                         set csModeCount n
+    isupport1 ("BOT",botMode) | [botMode'] <- Text.unpack botMode = set csBotMode (Just botMode')
     isupport1 _                   = id
 
 parseISupport :: Text -> (Text,Text)
