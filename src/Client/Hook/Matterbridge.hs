@@ -29,7 +29,7 @@ import Client.Hook (MessageHook(..), MessageResult(..))
 import Control.Lens (set, view)
 import Data.Text (Text)
 import Irc.Identifier (mkId, Identifier)
-import Irc.Message (IrcMsg(Ctcp, Privmsg), Source(Source), srcFromUserInfo)
+import Irc.Message (IrcMsg(Ctcp, Privmsg), Source(Source, srcUser), srcFromUserInfo)
 import Irc.UserInfo (UserInfo(..), uiNick)
 import Text.Regex.TDFA ((=~))
 
@@ -46,9 +46,9 @@ matterbridgeHook (nick:chans) = Just (MessageHook "matterbridge" False (remap (m
 remap :: Identifier -> (Identifier -> Bool) -> IrcMsg -> MessageResult
 remap nick chanfilter ircmsg =
   case ircmsg of
-    Privmsg (Source ui _ _ _ _) chan msg
+    Privmsg (Source { srcUser = ui }) chan msg
       | view uiNick ui == nick, chanfilter chan -> remap' Msg ui chan msg
-    Ctcp (Source ui _ _ _ _) chan "ACTION" msg
+    Ctcp (Source { srcUser = ui }) chan "ACTION" msg
       | view uiNick ui == nick, chanfilter chan -> remap' Act ui chan msg
     _ -> PassMessage
 
