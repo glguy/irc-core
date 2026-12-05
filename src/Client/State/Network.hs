@@ -61,6 +61,7 @@ module Client.State.Network
 
   -- * Cross-message state
   , Transaction(..)
+  , csPrepareWhoReply
 
   -- * Connection predicates
   , isChannelIdentifier
@@ -321,7 +322,7 @@ newNetworkState network settings sock ping seed = NetworkState
   , _csAccount      = ""
   , _csChannels     = HashMap.empty
   , _csChannelList  = newChannelList Nothing Nothing
-  , _csWhoReply     = finishWhoReply $ newWhoReply "" ""
+  , _csWhoReply     = emptyWhoReply
   , _csSocket       = sock
   , _csChannelTypes = defaultChannelTypes
   , _csModeTypes    = defaultModeTypes
@@ -1144,6 +1145,13 @@ isChannelIdentifier cs ident =
   case Text.uncons (idText ident) of
     Just (p, _) -> p `elem` view csChannelTypes cs
     _           -> False
+
+-- | Sets the who reply parser given the query and token.
+csPrepareWhoReply :: Text -> String -> NetworkState -> NetworkState
+csPrepareWhoReply query token cs = cs { _csWhoReply = newWhoReply ctx query token }
+  where
+    prefixes = snd <$> view (csModeTypes . modesPrefixModes) cs
+    ctx = newWhoReplyContext prefixes (view csBotMode cs)
 
 ------------------------------------------------------------------------
 -- Helpers for managing the user list

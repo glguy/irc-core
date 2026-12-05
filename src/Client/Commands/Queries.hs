@@ -17,7 +17,7 @@ import Client.Commands.TabCompletion (noNetworkTab, simpleNetworkTab)
 import Client.Commands.Types (commandSuccess, commandSuccessUpdateCS, Command(Command), CommandImpl(NetworkCommand), CommandSection(CommandSection), NetworkCommand)
 import Client.State (changeSubfocus)
 import Client.State.Focus (Subfocus(FocusChanList, FocusWho))
-import Client.State.Network (sendMsg, csChannelList, clsElist, csPingStatus, _PingConnecting, csWhoReply, csNetwork)
+import Client.State.Network (sendMsg, csChannelList, clsElist, csPingStatus, _PingConnecting, csPrepareWhoReply, csNetwork)
 import Client.WhoReply (newWhoReply)
 import Control.Applicative (liftA2)
 import Control.Lens (has, set, view)
@@ -239,7 +239,7 @@ cmdWho cs st (Just (query, arg)) =
   do
     let query' = Text.pack query
     let arg' = fromMaybe "" arg
-    let cs' = set csWhoReply (newWhoReply query' arg') cs
+    let cs' = csPrepareWhoReply query' arg' cs
     sendMsg cs (ircWho (query' : maybeToList (Text.pack <$> arg)))
     commandSuccessUpdateCS cs' $ changeSubfocus (FocusWho (view csNetwork cs)) st
 

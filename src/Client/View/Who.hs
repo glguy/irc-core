@@ -41,10 +41,28 @@ whoLines network width st =
   where
     pal = clientPalette st
 
+renderWhoFlags :: Palette -> WhoReplyFlags -> Image'
+renderWhoFlags pal flags = mconcat
+  [ if not (view whoAway flags || view whoBot flags) then label palLabel "here" else mempty
+  , if view whoAway flags                            then label palAway  "away" else mempty
+  , if view whoBot  flags                            then label palLabel "bot"  else mempty
+  ]
+  where
+    label palLens word = text' (view palLens pal) word <> text' defAttr " "
+
+renderIdentifier :: Palette -> Identifier -> Image'
+renderIdentifier pal = coloredIdentifier pal NormalIdentifier HashMap.empty
+-- ^ Don't use hilites here; the identifiers are never nicks.
+
+renderAccount :: Palette -> Identifier -> Image'
+renderAccount pal accName
+  | accName == "0" = text' (view palUnidentSigil pal) "$~a" <> text' defAttr " "
+  | otherwise      = text' (view palLabel pal) "$a:" <> renderIdentifier pal accName <> text' defAttr " "
+
 whoLines' :: NetworkState -> Int -> ClientState -> [Image']
 whoLines' cs width st
   | Text.null $ view (csWhoReply . whoQuery . _1) cs = [text' (view palError pal) "No previous WHO query"]
-  | whorpl^.whoDone = countImage <> queryPart : images
+  | isWhoReplyDone whorpl = countImage <> queryPart : images
   | otherwise = countImagePending <> queryPart : images
   where
     pal = clientPalette st
@@ -57,16 +75,19 @@ whoLines' cs width st
     renderEntry :: WhoReplyItem -> [Image']
     renderEntry entry = reverse $ lineWrapPrefix width (renderPrefix entry) (renderSuffix entry)
     -- Skipping rendering the channel because it doesn't add anything most of the time.
-    renderPrefix entry = coloredUserInfo pal DetailedRender hilites (view whoUserInfo entry)
-      where hilites = clientHighlightsFocus (NetworkFocus (view csNetwork cs)) st
+    renderPrefix entry = text' (view palSigil pal) (wriPrefix entry) <> operSigil <> nuh
+      where
+        operSigil = if any (view whoOper) (view whoFlags entry) then text' (view palOperSigil pal) "◆" else mempty
+        nuh = coloredUserInfo pal DetailedRender hilites (view whoUserInfo entry)
+        hilites = clientHighlightsFocus (NetworkFocus (view csNetwork cs)) st
     renderSuffix :: WhoReplyItem -> Image'
     renderSuffix entry = mconcat $ mapJoinWhoFields entry
-      (const mempty)
-      (label "$a:" . identifier)
+      (const mempty) -- User info rendered in prefix
+      (renderAccount pal)
       (label "ip: " . text' defAttr)
-      (label "server: " . identifier)
-      (label "away" $ text' defAttr "")
-      (label "flags: " . text' (view palSigil pal))
+      (label "server: " . renderIdentifier pal)
+      (renderWhoFlags pal)
+      (label "flags: " . text' (view palModes pal))
       (label "hops: " . string defAttr . show)
       (label "idle: " . string defAttr . prettyTime 1)
       (label "oplvl: " . text' defAttr)
@@ -83,6 +104,4 @@ whoLines' cs width st
       Just txt | not (Text.null txt) -> label " Options: " $ text' defAttr txt
       _ -> text' defAttr ""
 
-    label txt image = text' (view palLabel pal) txt <> image <> text' defAttr " "
-    -- Don't use hilites here; the identifiers are never the user's nick.
-    identifier = coloredIdentifier pal NormalIdentifier HashMap.empty
+    label txt image = text' (view palLabel pal) txt <> image <> text' defAttr " "    

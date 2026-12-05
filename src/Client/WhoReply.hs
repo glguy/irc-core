@@ -14,35 +14,45 @@ this is extracted from Client.State.Network and given its own module.
 module Client.WhoReply
   ( WhoReply
   , WhoReplyItem
+  , WhoReplyContext
+  , WhoReplyFlags
+  , emptyWhoReply
   , newWhoReply
+  , newWhoReplyContext
   , finishWhoReply
   , recordWhoReply
   , recordWhoXReply
   , mapJoinWhoFields
   , whoFilterText
+  , isWhoReplyDone
+  , wriPrefix
   
   -- Lenses
   , whoQuery
   , whoFields
   , whoToken
-  , whoDone
   , whoItems
   , whoUserInfo
   , whoIp
   , whoServer
-  , whoAway
+  , whoFlags
   , whoMiscFlags
   , whoHops
   , whoIdleSecs
   , whoAcct
   , whoOpLvl
   , whoRealname
+  , whoAway
+  , whoOper
+  , whoBot
   ) where
 
 import           Client.Image.Message (cleanText)
 import           Control.Lens
 import           Control.Lens.Unsound (lensProduct) -- Don't worry about it. Ctrl+F SOUNDNESS.
+import           Data.Char (isLetter)
 import           Data.List (sort)
+import           Data.Maybe (catMaybes, isNothing)
 import           Data.Set (Set)
 import qualified Data.Set as Set
 import           Data.Text (Text)
@@ -51,12 +61,12 @@ import qualified Data.Text.Lazy as LText
 import           Irc.Identifier
 import           Irc.UserInfo
 import           Text.Read (readMaybe)
-  
+
 data WhoReply = WhoReply
   { _whoQuery  :: !(Text, Maybe Text)
   , _whoFields :: !(Set Char)
   , _whoToken  :: !String
-  , _whoDone   :: !Bool
+  , _whoCtx    :: !(Maybe WhoReplyContext)
   , _whoItems  :: ![WhoReplyItem]
   }
 
@@ -65,7 +75,7 @@ data WhoReplyItem = WhoReplyItem
   , _whoAcct      :: !Identifier
   , _whoIp        :: !Text -- We don't have iproute; (Maybe IP) would be nice here.
   , _whoServer    :: !Identifier
-  , _whoAway      :: !(Maybe Bool)
+  , _whoFlags     :: !(Maybe WhoReplyFlags)
   , _whoMiscFlags :: !Text
   , _whoHops      :: !(Maybe Int)
   , _whoIdleSecs  :: !String -- This can be a Maybe Int, but prettyTime takes a String.
@@ -73,40 +83,84 @@ data WhoReplyItem = WhoReplyItem
   , _whoRealname  :: !Text
   } deriving (Eq, Ord)
 
+data WhoReplyFlags = WhoReplyFlags
+  { _whoAway   :: !Bool
+  , _whoOper   :: !Bool
+  , _whoPrefix :: !Text
+  , _whoBot    :: !Bool
+  } deriving (Eq, Ord)
+
+data WhoReplyContext = WhoReplyContext
+  { whoPrefixes :: !(Set Char)
+  , whoBotMode  :: !(Maybe Char)
+  }
+
 makeLenses ''WhoReply
 makeLenses ''WhoReplyItem
+makeLenses ''WhoReplyFlags
 
-newWhoReply :: Text -> String -> WhoReply
-newWhoReply query "" = WhoReply
+emptyWhoReply :: WhoReply
+emptyWhoReply = WhoReply
+  { _whoQuery = ("", Nothing)
+  , _whoToken = ""
+  , _whoFields = Set.empty
+  , _whoCtx = Nothing
+  , _whoItems = []
+  }
+
+newWhoReply :: WhoReplyContext -> Text -> String -> WhoReply
+newWhoReply ctx query "" = set whoCtx (Just ctx) WhoReply
   { _whoQuery = (query, Nothing)
   , _whoToken = ""
   , _whoFields = Set.empty
-  , _whoDone = False
+  , _whoCtx = Nothing
   , _whoItems = []
   }
-newWhoReply query ('%':arg) = WhoReply
+newWhoReply ctx query ('%':arg) = WhoReply
   { _whoQuery = (query, Just $ Text.pack ('%':arg))
   , _whoToken = if Set.member 't' fieldSet then token' else ""
   , _whoFields = fieldSet
-  , _whoDone = False
+  , _whoCtx = Just ctx
   , _whoItems = []
   }
   where
     fieldSet = Set.fromList fields
     (fields, token) = over _2 (drop 1) $ break (== ',') arg
     token' = if null token then "0" else token
-newWhoReply query arg = WhoReply
+newWhoReply ctx query arg = WhoReply
   { _whoQuery = (query, Just $ Text.pack arg)
   , _whoToken = ""
   , _whoFields = Set.empty
-  , _whoDone = False
+  , _whoCtx = Just ctx
   , _whoItems = []
   }
 
-splitFlags :: String -> (Maybe Bool, Text)
-splitFlags ('G':rest) = (Just True,  Text.pack rest)
-splitFlags ('H':rest) = (Just False, Text.pack rest)
-splitFlags rest       = (Nothing,    Text.pack rest)
+newWhoReplyContext :: [Char] -> Maybe Char -> WhoReplyContext
+newWhoReplyContext prefixes botMode = WhoReplyContext
+  { whoPrefixes = Set.fromList prefixes
+  , whoBotMode = botMode
+  }
+
+isWhoReplyDone :: WhoReply -> Bool
+isWhoReplyDone (WhoReply { _whoCtx = ctx }) = isNothing ctx
+
+newWhoReplyFlags :: Bool -> WhoReplyFlags
+newWhoReplyFlags away = WhoReplyFlags away False Text.empty False
+
+extractFlags :: WhoReplyContext -> WhoReplyFlags -> String -> String -> (Maybe WhoReplyFlags, Text)
+extractFlags _   flags miscFlags [] = (Just flags, Text.pack (reverse miscFlags))
+extractFlags ctx flags miscFlags rest@(flag:rest')
+  | flag == '*'                       = extractFlags ctx (set whoOper True flags) miscFlags rest'
+  | any (== flag) (whoBotMode ctx)    = extractFlags ctx (set whoBot True flags) miscFlags rest'
+  | Set.member flag (whoPrefixes ctx) = extractFlags ctx (over whoPrefix (Text.cons flag) flags) miscFlags rest'
+  | isLetter flag                     = extractFlags ctx flags (flag:miscFlags) rest'
+  -- If we're here, the server is doing something custom. Bail!
+  | otherwise = (Just flags, Text.pack ((reverse miscFlags) ++ rest))
+
+splitFlags :: WhoReplyContext -> String -> (Maybe WhoReplyFlags, Text)
+splitFlags ctx ('G':rest) = extractFlags ctx (newWhoReplyFlags True)  [] rest
+splitFlags ctx ('H':rest) = extractFlags ctx (newWhoReplyFlags False) [] rest
+splitFlags _   rest       = (Nothing, Text.pack rest)
 
 newWhoReplyItem :: WhoReplyItem
 newWhoReplyItem = WhoReplyItem
@@ -115,10 +169,10 @@ newWhoReplyItem = WhoReplyItem
     , userName = ""
     , userHost = ""
     }
-  , _whoAcct      = "0"
+  , _whoAcct      = ""
   , _whoIp        = "255.255.255.255"
   , _whoServer    = ""
-  , _whoAway      = Nothing
+  , _whoFlags     = Nothing
   , _whoMiscFlags = ""
   , _whoHops      = Nothing
   , _whoIdleSecs  = ""
@@ -127,23 +181,24 @@ newWhoReplyItem = WhoReplyItem
   }
 
 finishWhoReply :: WhoReply -> WhoReply
-finishWhoReply wr = wr { _whoDone = True, _whoItems = reverse $ sort (_whoItems wr) }
+finishWhoReply wr = wr { _whoCtx = Nothing, _whoItems = reverse $ sort (_whoItems wr) }
 
 recordWhoReply :: [Text] -> WhoReply -> WhoReply
 recordWhoReply [_, _, uname, host, server, nick, flags, hcrn] reply
-  | _whoDone reply = reply
-  | otherwise = reply { _whoItems = wri:_whoItems reply}
+  | Just ctx <- _whoCtx reply = reply { _whoItems = (wri ctx):_whoItems reply}
+  | otherwise = reply
   where
-    wri = newWhoReplyItem
+    wri ctx = newWhoReplyItem
       { _whoUserInfo = UserInfo { userNick = mkId nick, userName = uname, userHost = host }
       , _whoServer = mkId server
-      , _whoAway = away
+      , _whoFlags = flags'
       , _whoMiscFlags = miscFlags
       , _whoHops = readMaybe $ Text.unpack hops
       , _whoRealname = Text.stripStart realname
       }
-    (hops, realname) = Text.break (== ' ') hcrn
-    (away, miscFlags) = splitFlags $ Text.unpack flags
+      where
+        (hops, realname) = Text.break (== ' ') hcrn
+        (flags', miscFlags) = splitFlags ctx (Text.unpack flags)
 recordWhoReply _ reply = reply
 
 -- | Field names for WHOX replies in order, excluding 't'.
@@ -152,26 +207,27 @@ whoXReplyFields = "cuihsnfdlaor"
 
 recordWhoXReply :: [Text] -> WhoReply -> WhoReply
 recordWhoXReply []       reply = reply
-recordWhoXReply (_:args) reply
-  | _whoDone reply = reply
-  | _whoToken reply == "" = withWri args
-  | null args = reply
-  | _whoToken reply == Text.unpack (head args) = withWri $ tail args
+recordWhoXReply [_]      reply = reply
+recordWhoXReply (_:(args@(argFirst:argsRest))) reply
+  | Just ctx <- _whoCtx reply
+  , _whoToken reply == "" = withWri ctx args
+  | Just ctx <- _whoCtx reply
+  , _whoToken reply == Text.unpack argFirst = withWri ctx $ argsRest
   | otherwise = reply
   where
     fields = filter ((flip Set.member) (_whoFields reply)) whoXReplyFields
-    withWri args' = reply { _whoItems = recordWhoXReply' (zip args' fields) newWhoReplyItem:_whoItems reply}
+    withWri ctx args' = reply { _whoItems = recordWhoXReply' ctx (zip args' fields) newWhoReplyItem:_whoItems reply}
 
-recordWhoXReply' :: [(Text, Char)] -> WhoReplyItem -> WhoReplyItem
-recordWhoXReply' [] = id
-recordWhoXReply' ((arg, kind):rest) = recordWhoXReply' rest . updateFn
+recordWhoXReply' :: WhoReplyContext -> [(Text, Char)] -> WhoReplyItem -> WhoReplyItem
+recordWhoXReply' _ [] = id
+recordWhoXReply' ctx ((arg, kind):rest) = recordWhoXReply' ctx rest . updateFn
   where
     updateFn = case kind of
       'a' -> set whoAcct (mkId arg)
       -- Skip c
       'd' -> set whoHops (readMaybe $ Text.unpack arg)
-      -- SOUNDNESS: whoAway and whoMiscFlags project disjoint parts of WhoReplyItem
-      'f' -> set (lensProduct whoAway whoMiscFlags) flagsSplit
+      -- SOUNDNESS: whoFlags and whoMiscFlags project disjoint parts of WhoReplyItem
+      'f' -> set (lensProduct whoFlags whoMiscFlags) flagsSplit
       'h' -> set (whoUserInfo . uiHost) arg
       'i' -> set whoIp arg
       'l' -> set whoIdleSecs (Text.unpack arg)
@@ -181,7 +237,10 @@ recordWhoXReply' ((arg, kind):rest) = recordWhoXReply' rest . updateFn
       's' -> set whoServer (mkId arg)
       'u' -> set (whoUserInfo . uiName) arg
       _   -> id
-    flagsSplit = splitFlags $ Text.unpack arg
+    flagsSplit = splitFlags ctx (Text.unpack arg)
+
+wriPrefix :: WhoReplyItem -> Text
+wriPrefix wri = maybe Text.empty (view whoPrefix) (view whoFlags wri)
 
 -- Map non-default field values and join them into a list.
 mapJoinWhoFields :: WhoReplyItem ->
@@ -189,23 +248,23 @@ mapJoinWhoFields :: WhoReplyItem ->
   (Identifier -> a) ->
   (Text -> a) ->
   (Identifier -> a) ->
-  a ->
+  (WhoReplyFlags -> a) ->
   (Text -> a) ->
   (Int -> a) ->
   (String -> a) ->
   (Text -> a) ->
   (Text -> a) ->
   [a]
-mapJoinWhoFields wri userinfo acct ip server away flags hops idle oplvl gecos = reverse $
+mapJoinWhoFields wri userinfo acct ip server flags miscFlags hops idle oplvl gecos = reverse $
   addFieldIf (require notNull . view whoRealname) gecos $
   addFieldIf (require (/= "n/a") . view whoOpLvl) oplvl $
   addFieldIf (require notNullOrZero . view whoIdleSecs) idle $
   addFieldIf (\n -> view whoHops n >>= require (> 0)) hops $
-  addFieldIf (require notNull . view whoMiscFlags) flags $
-  addFieldIf (\n -> view whoAway n >>= require id) (const away) $
+  addFieldIf (require notNull . view whoMiscFlags) miscFlags $
+  addFieldIf (\n -> view whoFlags n) flags $
   addFieldIf (require (notNull . idText) . view whoServer) server $
   addFieldIf (require (/= "255.255.255.255") . view whoIp) ip $
-  addFieldIf (require (/= "0") . view whoAcct) acct
+  addFieldIf (require (/= "") . view whoAcct) acct
   [userinfo $ view whoUserInfo wri]
   where
     addFieldIf :: (WhoReplyItem -> Maybe a) -> (a -> b) -> [b] -> [b]
@@ -222,13 +281,20 @@ mapJoinWhoFields wri userinfo acct ip server away flags hops idle oplvl gecos = 
 
 whoFilterText :: WhoReplyItem -> LText.Text
 whoFilterText entry = LText.fromChunks $ concat $ mapJoinWhoFields entry
-  (\x -> [renderUserInfo x])
-  (\x -> [" $a:", idText x])
+  (\x -> [wriPrefix entry, renderUserInfo x])
+  (\x -> if x /= "0" then [" $a:", idText x] else [ " $~a"])
   (\x -> [" ip: ", x])
   (\x -> [" server: ", idText x])
-  [" away"]
+  (\x -> catMaybes
+    [ not (_whoAway x || _whoBot x) `toMaybe` " here"
+    , _whoAway x `toMaybe` " away"
+    , _whoOper x `toMaybe` " oper"
+    , _whoBot x `toMaybe` " bot"
+    ])
   (\x -> [" flags: ", x])
   (\x -> [" hops: ", Text.pack $ show x])
   (\x -> [" idle: ", Text.pack x])
   (\x -> [" oplvl: ", x])
   (\x -> [" gecos: ", cleanText x])
+  where toMaybe cond value = if cond then Just value else Nothing
+
